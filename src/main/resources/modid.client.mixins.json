@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "net.vibecodes.<modid>.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "refmap": "<modid>.refmap.json",
+  "client": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

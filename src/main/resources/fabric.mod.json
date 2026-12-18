@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "<modid>",
+  "version": "${version}",
+  "name": "<Mod Name>",
+  "description": "<Short description>",
+  "authors": [
+    "vibecodes"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "net.vibecodes.<modid>.<ModClass>"
+    ],
+    "client": [
+      "net.vibecodes.<modid>.<ModClass>Client"
+    ]
+  },
+  "mixins": [
+    "<modid>.mixins.json",
+    {
+      "config": "<modid>.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.3",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

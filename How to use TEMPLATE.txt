@@ -1,0 +1,11 @@
+AI INSTRUCTION (keep this line):
+Read @FABRIC_1.21.11_VERIFIED_TEMPLATE.md and use its exact Gradle, JSON, and 1.21.11 API conventions without running javap.
+
+HUMAN QUICK-START:
+1. This folder (Fabric_1.21.11_Template) is a ready-to-copy git repo: build.gradle, settings.gradle, gradle.properties, Gradle 9.5.0 wrapper, fabric.mod.json, split mixin JSONs, AGENTS.md/.clinerules, and the verified template MD.
+2. Copy the folder next to your other mods, rename it to your mod name.
+3. Find-and-replace "modid" with your mod id (filenames modid.mixins.json / modid.client.mixins.json, build.gradle defaultRefmapName, gradle.properties archives_base_name, settings.gradle rootProject.name, fabric.mod.json, mixin JSON package/refmap).
+4. DO NOT remove the loom { mixin { defaultRefmapName / useLegacyMixinAp = true } } block or the "refmap" keys - without them mixins fail silently at runtime on Loom 1.17 + Gradle 9.
+5. Run .\gradlew.bat build to verify. Compiler errors are the signature source of truth; never run javap (see template MD section 4).
+
+Ground truth doc: FABRIC_1.21.11_VERIFIED_TEMPLATE.md (sections 2.4/2.6 refmap, 3.1 held-item animation, 3.2 item registration).

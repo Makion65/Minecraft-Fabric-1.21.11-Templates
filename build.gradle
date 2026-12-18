@@ -1,0 +1,67 @@
+plugins {
+    id 'fabric-loom' version '1.17-SNAPSHOT'
+    id 'maven-publish'
+}
+
+// REQUIRED on Loom 1.17-SNAPSHOT / Gradle 9: enables the legacy mixin
+// annotation processor and fixes the refmap name. Without this block no
+// refmap is generated and every @Inject/@At fails SILENTLY at runtime —
+// the mod compiles and loads, but mixins are never applied.
+// Keep this name in sync with the "refmap" key in <modid>.mixins.json
+// and <modid>.client.mixins.json.
+loom {
+    mixin {
+        defaultRefmapName = "<modid>.refmap.json"
+        useLegacyMixinAp = true
+    }
+}
+
+version = project.mod_version
+group = project.maven_group
+
+// Gradle 9 syntax (the old root `archivesBaseName` property was removed)
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    // Yarn mappings require the :v2 classifier
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "minecraft_version", project.minecraft_version
+    inputs.property "loader_version", project.loader_version
+    filteringCharset "UTF-8"
+
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version,
+                "minecraft_version": project.minecraft_version,
+                "loader_version": project.loader_version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.encoding = "UTF-8"
+    it.options.release.set(21)
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+jar {
+    from("LICENSE") {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+}
