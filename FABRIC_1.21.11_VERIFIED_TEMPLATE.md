@@ -1,6 +1,6 @@
 # Fabric 1.21.11 — Verified Toolchain & API/Mixin Template
 
-> **Status:** Verified against the working `Additional Inventory` mod (compiled with Gradle 9.5.0 + Java 21, tested in Minecraft 1.21.11), plus the `Aetheric Flux` wand-cast animation mod (first-person item animation, item registration, and mixin refmap pitfalls — see §2.4, §3.1, §3.2).
+> **Status:** Verified against the working `Additional Inventory` mod (compiled with Gradle 9.5.0 + Java 21, tested in Minecraft 1.21.11), plus the `Aetheric Flux` wand-cast animation mod (first-person item animation, item registration, and mixin refmap pitfalls — see §2.4, §3.1, §3.2), plus the `Arcane Leylines – Resonant Flux` spell-projectile mod (custom projectile physics, spawn-grace collision gating, magic XP drops, log-reading methodology — see §3.3, §3.4, §5; tested on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `Currency & Trades` coin mod (creative-tab registration via `FabricItemGroup`, recipe JSON ingredient limits, stale-jar debugging — see §3.2, §3.5, §5; tested in-game on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11).
 > Use this file as the ground-truth starting template for all new Fabric 1.21.11 mods. Do NOT run `javap` or guess older 1.20/1.21.1 signatures.
 > "STRICT RULE: NEVER run javap, jar tf, Expand-Archive, or create probe files. Write all files directly and verify via .\gradlew.bat build (compiler errors first; the genSources last-resort hatch in Section 4 applies)."
 ---
@@ -329,6 +329,51 @@ public class ItemRendererMixin {
   ```
 - **Every custom item needs BOTH** `assets/<modid>/items/<item_id>.json` (`{"model": {"type": "minecraft:model", "model": "<modid>:item/<item_id>"}}`) and `assets/<modid>/models/item/<item_id>.json`. Missing the `items/` variant = invisible/missing item in 1.21.4+.
 - **Never call `Registries.ITEM.get(...)` in a static initializer** — registries aren't bootstrapped at class-load time and it can resolve to `AIR`. Vanilla constants like `Items.BLAZE_ROD` are safe to hold statically.
+- **Items appear in NO creative tab unless given an item group (1.21.11).** Registering items with only `Item.Settings` makes them fully functional (crafting, commands, loot) but invisible in every creative tab — easily misdiagnosed as a loot-table or model problem. Create a dedicated group (verified in-game with Currency & Trades):
+  ```java
+  RegistryKey<ItemGroup> GROUP_KEY = RegistryKey.of(Registries.ITEM_GROUP.getKey(),
+          Identifier.of(MOD_ID, "my_group"));
+  ItemGroup group = FabricItemGroup.builder()
+          .displayName(Text.translatable("itemgroup." + MOD_ID))
+          .icon(() -> new ItemStack(MY_ITEM))
+          .entries((context, entries) -> {
+              entries.add(MY_ITEM);
+          })
+          .build();
+  Registry.register(Registries.ITEM_GROUP, GROUP_KEY, group);
+  ```
+  The current API is `FabricItemGroup.builder()` (the older `FabricItemGroupBuilder.create(Identifier)` form is stale). Add a matching `"itemgroup.<modid>"` key to `en_us.json`.
+
+### 3.3 Custom Projectile Entities (1.21.11 Projectile Physics Rework — Verified via Arcane Leylines Debugging)
+
+**The big gotcha: in 1.21.11 the vanilla projectile tick does NOT integrate position the way pre-1.21 code did.** A `ProjectileEntity` subclass that only sets velocity will hang in the air unless you move it yourself. Manual server-side integration is required: apply gravity to the velocity and write the new position directly each tick (`setVelocity` / `teleport`); the client smoothly interpolates the synced positions, so no client-side physics is needed.
+
+**Correct `tick()` ordering for a server-authoritative projectile** (each step's placement matters):
+
+1. **Client early-return** — `if (world.isClient()) return;` before any physics/collision code.
+2. **Aging** — `ageTicks++`; despawn at max range/lifetime.
+3. **Position integration — ALWAYS runs** (gravity + velocity → new position write). This must never be skipped or gated.
+4. **Entity collision sweep** (see ordering rule below).
+5. **Block raycast collision** — *this* is the only step the spawn-grace window may gate.
+
+**Spawn-grace pitfall (caused the "bolt freezes mid-air / never hits" bug):** a short grace window after spawn is needed so the projectile doesn't immediately collide with its own caster. If the grace check `return`s from the entire `tick()` **before** the position update, the projectile sits frozen at the spawn point until the grace expires — it looks completely broken even though nothing throws. **The grace gate must wrap only the collision-detection step (the block raycast), never the movement integration.**
+
+**Collision approach that works:**
+- **Blocks:** exact slab segment-vs-AABB test (clip the previous→new position segment against each axis slab; hit if the entry `t ≤ 1`), raycast from the old position to the new position each tick.
+- **Order: sweep entities BEFORE blocks.** A point-blank mob must take the hit before the wall behind it; block-checking first steals the hit.
+
+### 3.4 XP Drops on Magic Kills (No Custom Code Needed — Verify Before Writing One)
+
+- Damage dealt with `DamageSource.indirectMagic(caster, ...)` already credits XP to the caster: vanilla `Entity#getXpToDrop(ServerWorld, Entity)` resolves the credited killer and mobs drop normal XP orbs on death.
+- **"No XP orbs on spell kills" is usually a symptom, not a second bug:** if the projectile never actually hits (e.g. the §3.3 freeze bug), the mob never dies *from the spell*, so no orbs drop. Fix travel/collision first, then re-test XP — do not add a custom `getXpToDrop` override for an unconfirmed problem.
+
+### 3.5 Recipe & Datapack JSON (Verified In-Game — Currency & Trades)
+
+- **Crafting ingredient lists are hard-limited to `[1-9]` entries.** A shaped or shapeless recipe with 10+ ingredients does NOT crash the game — it is dropped at datapack load, with the only trace being an ERROR line in `latest.log`:
+  `Couldn't parse data file '<modid>:<recipe_id>' from '<modid>:recipe/<recipe_id>.json': DataResult.Error['List is too long: 10, expected range [1-9]']`
+  This produces the classic "some recipes work but others don't" symptom: recipes with ≤9 ingredients load fine and appear in the recipe book, while the oversized ones silently never exist. Count the ingredient entries explicitly — do not trust that a previous edit was applied.
+- **Recipe parse errors are datapack-side only.** They are unrelated to item registration or loot tables: a correctly registered item is craftable even with no model, and loot tables never control crafting availability or creative-tab visibility (see §3.2 item group).
+- **Verify a recipe fix actually shipped:** compare the deployed jar's timestamp/SHA-256 against `build/libs` before re-debugging in-game. A persistent parse error after a "fix" almost always means the jar under test predates the resource edit — the error text names the exact file and reason, so trust it over assumptions about what was built.
 
 ---
 
@@ -355,3 +400,26 @@ Only if compiler errors do NOT reveal the signature you need, run
 Verify at most once per signature (Check 1, then at most one Check 2). If it
 still fails, state your assumption explicitly in code comments and move on —
 do not enter a probe-and-retry loop.
+
+---
+
+## 5. Runtime Debugging & Verification Rules (Lessons from Arcane Leylines)
+
+- **A clean log ≠ a working fix.** Projectile travel, collision, damage, and XP orb drops are silent server-side operations that produce no INFO log output. A clean `latest.log` only rules out load-time and tick-time exceptions (`Mixin apply failed`, stack traces). The only decisive test is **in-game behavior**: cast at a mob a few blocks away (not point-blank) and at a wall; confirm the arc, the block stop, the damage numbers, and the XP orbs.
+- **Check the top of the log.** A log excerpt starting mid-session cannot show the mod's own load line or mixin results — always look at the mod-load section for load errors before concluding anything.
+- **Vanilla noise to ignore in 1.21.11 logs:** texture atlas warnings, recipe/advancement load chatter, "Dynamic Transforms UBO" capacity resizing, and view/simulation distance changes are all normal — **except** `Couldn't parse data file` ERROR lines, which are real datapack/recipe failures and name the offending file (see §3.5). Missing-model/texture warnings from *other* mods' resources (e.g. VanillaTweaks, CreativeCore pack-metadata errors) are third-party noise, not your bug.
+- **Stale-jar check before deeper debugging:** if a runtime error survives a source fix, first confirm the deployed jar is newer than the fix (timestamp or SHA-256 vs `build/libs`). Currency & Trades spent a full test cycle on a "fixed" recipe purely because the loaded jar still contained the pre-fix resource.
+- **Extra jars in a mods folder are harmless:** Fabric Loader ignores any jar without `fabric.mod.json` (e.g. a stale `-sources.jar` copy). Clean up eventually, but it never affects testing.
+- **Non-fatal build warnings (safe to ship):** deprecation notices from the Minecraft jar, Loom 1.17.x notes about the mixin annotation processor, and Gradle deprecation warnings (Gradle 10 incompatibility). Only a warning that corresponds to actually misbehaving runtime behavior is blocking.
+- **Debug order for a "silent" server-side bug:** 1) reproduce the exact in-game symptom (what freezes / what doesn't drop), 2) check the log's mod-load section for errors, 3) re-read the suspect method in small windows (~100 lines), 4) find and fix the single root cause — both the "frozen bolt" and the "missing XP orbs" in Arcane Leylines were one bug (early-return during spawn grace skipping movement). Do not add logging scaffolding for deterministic server-side logic unless the bug is timing-dependent.
+---
+
+Once a stable change or new 1.21.11 fix has been verified in-game by the user, update the 
+master copy at `E:\Vibe_Codes\Minecraft_Mods\FABRIC_1.21.11_VERIFIED_TEMPLATE.md` 
+(without mod-specific code), sync it into this repo, and push:
+
+PowerShell:
+Copy-Item 'E:\Vibe_Codes\Minecraft_Mods\FABRIC_1.21.11_VERIFIED_TEMPLATE.md' 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template\FABRIC_1.21.11_VERIFIED_TEMPLATE.md' -Force
+git -C 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template' add .
+git -C 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template' commit -m "Update template rules"
+git -C 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template' push
