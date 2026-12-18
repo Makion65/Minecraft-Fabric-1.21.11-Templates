@@ -5,16 +5,16 @@
   "name": "<Mod Name>",
   "description": "<Short description>",
   "authors": [
-    "vibecodes"
+    "yourname"
   ],
   "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "main": [
-      "net.vibecodes.<modid>.<ModClass>"
+      "net.yournamespace.<modid>.<ModClass>"
     ],
     "client": [
-      "net.vibecodes.<modid>.<ModClass>Client"
+      "net.yournamespace.<modid>.<ModClass>Client"
     ]
   },
   "mixins": [

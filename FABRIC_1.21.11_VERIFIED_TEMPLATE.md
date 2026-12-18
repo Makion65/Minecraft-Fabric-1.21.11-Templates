@@ -30,7 +30,7 @@
 ├── gradle.properties
 ├── gradle/wrapper/gradle-wrapper.properties
 └── src/main/
-    ├── java/net/vibecodes/<modid>/
+    ├── java/net/yournamespace/<modid>/
     │   ├── <ModClass>.java
     │   └── mixin/
     │       ├── <CommonMixin>.java
@@ -64,7 +64,7 @@ loom_version=1.17-SNAPSHOT
 fabric_api_version=0.141.3+1.21.11
 
 mod_version=1.0.0
-maven_group=net.vibecodes
+maven_group=net.yournamespace
 archives_base_name=<modid>
 ```
 
@@ -142,15 +142,15 @@ jar {
   "version": "${version}",
   "name": "<Mod Name>",
   "description": "<Short description>",
-  "authors": ["vibecodes"],
+  "authors": ["yourname"],
   "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "main": [
-      "net.vibecodes.<modid>.<ModClass>"
+      "net.yournamespace.<modid>.<ModClass>"
     ],
     "client": [
-      "net.vibecodes.<modid>.<ModClass>Client"
+      "net.yournamespace.<modid>.<ModClass>Client"
     ]
   },
   "mixins": [
@@ -179,7 +179,7 @@ jar {
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "net.vibecodes.<modid>.mixin",
+  "package": "net.yournamespace.<modid>.mixin",
   "compatibilityLevel": "JAVA_21",
   "refmap": "<modid>.refmap.json",
   "mixins": [],
@@ -194,7 +194,7 @@ jar {
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "net.vibecodes.<modid>.mixin",
+  "package": "net.yournamespace.<modid>.mixin",
   "compatibilityLevel": "JAVA_21",
   "refmap": "<modid>.refmap.json",
   "client": [],

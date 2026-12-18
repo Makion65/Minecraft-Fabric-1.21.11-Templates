@@ -21,17 +21,17 @@ compiled with **Gradle 9.5.0 + Java 21 + fabric-loom 1.17-SNAPSHOT**, tested in 
 
 ## Setup (first 5 minutes)
 
-1. Copy this whole folder to `E:\Vibe_Codes\Minecraft_Mods\<YourModName>`.
+1. Copy this whole folder to `<your workspace>\Minecraft_Mods\<YourModName>` (any location works).
 2. Find-and-replace `modid` / `<modid>` with your mod id everywhere:
    - Rename `src/main/resources/modid.mixins.json` → `<modid>.mixins.json` and
      `modid.client.mixins.json` → `<modid>.client.mixins.json` (and their names inside `fabric.mod.json`).
      *(Windows forbids `<` `>` in filenames, hence the plain `modid.` prefix here.)*
    - `build.gradle`: `defaultRefmapName` → `"<modid>.refmap.json"`.
-   - `gradle.properties`: `archives_base_name=<modid>`, and adjust `maven_group` / `mod_version`.
+   - `gradle.properties`: `archives_base_name=<modid>`, set `maven_group` to your namespace (e.g. `net.yourname`), adjust `mod_version`.
    - `settings.gradle`: `rootProject.name`.
    - `fabric.mod.json`: `id`, `name`, `description`, entrypoint class names.
    - Mixin JSONs: `"package"` and `"refmap"` values.
-3. Create the Java sources under `src/main/java/net/vibecodes/<modid>/` per the layout in §2.1 of the template MD.
+3. Create the Java sources under `src/main/java/net/yournamespace/<modid>/` per the layout in §2.1 of the template MD.
 4. Run `.\gradlew.bat build` — compiler errors are your signature verifier (never run `javap`; see §4 of the template MD).
 
 ## Critical reminders (verified the hard way)
