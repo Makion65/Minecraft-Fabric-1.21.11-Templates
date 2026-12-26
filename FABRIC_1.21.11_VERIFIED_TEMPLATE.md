@@ -1,6 +1,6 @@
 # Fabric 1.21.11 — Verified Toolchain & API/Mixin Template
 
-> **Status:** Verified against the working `Additional Inventory` mod (compiled with Gradle 9.5.0 + Java 21, tested in Minecraft 1.21.11), plus the `Aetheric Flux` wand-cast animation mod (first-person item animation, item registration, and mixin refmap pitfalls — see §2.4, §3.1, §3.2), plus the `Arcane Leylines – Resonant Flux` spell-projectile mod (custom projectile physics, spawn-grace collision gating, magic XP drops, log-reading methodology — see §3.3, §3.4, §5; tested on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `Currency & Trades` coin mod (creative-tab registration via `FabricItemGroup`, recipe JSON ingredient limits, stale-jar debugging — see §3.2, §3.5, §5; tested in-game on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11).
+> **Status:** Verified against the working `Additional Inventory` mod (compiled with Gradle 9.5.0 + Java 21, tested in Minecraft 1.21.11), plus the `Aetheric Flux` wand-cast animation mod (first-person item animation, item registration, and mixin refmap pitfalls — see §2.4, §3.1, §3.2), plus the `Arcane Leylines – Resonant Flux` spell-projectile mod (custom projectile physics, spawn-grace collision gating, magic XP drops, log-reading methodology — see §3.3, §3.4, §5; tested on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `Currency & Trades` coin mod (creative-tab registration via `FabricItemGroup`, recipe JSON ingredient limits, stale-jar debugging — see §3.2, §3.5, §5; tested in-game on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `VibeBuilder` in-game builder mod (keybind-opened tabbed `Screen`, client+server slash commands, C2S/S2C custom payloads, shared build-queue/undo architecture — see §3.6; tested in-game on Minecraft 1.21.11).
 > Use this file as the ground-truth starting template for all new Fabric 1.21.11 mods. Do NOT run `javap` or guess older 1.20/1.21.1 signatures.
 > "STRICT RULE: NEVER run javap, jar tf, Expand-Archive, or create probe files. Write all files directly and verify via .\gradlew.bat build (compiler errors first; the genSources last-resort hatch in Section 4 applies)."
 ---
@@ -374,6 +374,70 @@ public class ItemRendererMixin {
   This produces the classic "some recipes work but others don't" symptom: recipes with ≤9 ingredients load fine and appear in the recipe book, while the oversized ones silently never exist. Count the ingredient entries explicitly — do not trust that a previous edit was applied.
 - **Recipe parse errors are datapack-side only.** They are unrelated to item registration or loot tables: a correctly registered item is craftable even with no model, and loot tables never control crafting availability or creative-tab visibility (see §3.2 item group).
 - **Verify a recipe fix actually shipped:** compare the deployed jar's timestamp/SHA-256 against `build/libs` before re-debugging in-game. A persistent parse error after a "fix" almost always means the jar under test predates the resource edit — the error text names the exact file and reason, so trust it over assumptions about what was built.
+
+### 3.6 Client GUI, Keybinds, Commands & Custom Payloads (Verified In-Game — VibeBuilder)
+
+Verified in-game on Minecraft 1.21.11 by the `VibeBuilder` builder mod: a 5-tab `Screen` opened via keybind **and** a client-side slash command, slider/text-field/button widgets, C2S action payloads + S2C status snapshots, a server command shell, and a shared per-player build queue with undo. Replace `<modid>` / package names as usual.
+
+**Keybind registration:**
+```java
+KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+        "key.<modid>.open_gui",
+        InputUtil.Type.KEYSYM,
+        GLFW.GLFW_KEY_B,
+        KeyBinding.Category.create(Identifier.of("<modid>", "main"))));
+```
+- `KeyBinding.Category` is created via `KeyBinding.Category.create(Identifier)` — there is no enum/string category.
+- Poll with `while (key.wasPressed())` inside `ClientTickEvents.END_CLIENT_TICK` — never act inside the registration callback.
+- **Never call `client.setScreen(...)` directly from a command executor or keybind handler** — both can run off the render thread. Set a `volatile boolean openRequested` flag and consume it on the client tick (`if (client.currentScreen == null) client.setScreen(new MyScreen());`).
+- Vanilla does not route keybinds while a screen is open (`MinecraftClient#tick` gates input handling on `currentScreen == null`), so a "press the key again to close" toggle must live in the screen's `keyPressed` override.
+
+**Screen widgets & lifecycle (1.21.11):**
+- `SliderWidget extends ClickableWidget.InactivityIndicatingWidget`: constructor `(int x, int y, int w, int h, Text message, double value)`; the position is the `protected double value` field (0.0–1.0); override the two abstract methods `protected void updateMessage()` (rebuild the label via `setMessage(...)`) and `protected void applyValue()` (read `this.value`). Anonymous-subclass pattern for mapped ranges:
+  ```java
+  new SliderWidget(x, y, w, h, Text.literal("Width: " + v), (v - MIN) / (MAX - MIN)) {
+      @Override protected void updateMessage() { setMessage(Text.literal("Width: " + currentValue)); }
+      @Override protected void applyValue() { currentValue = MIN + (int) Math.round(this.value * (MAX - MIN)); }
+  }
+  ```
+- `TextFieldWidget`: `new TextFieldWidget(textRenderer, x, y, w, h, Text.literal(""))` + `setMaxLength(int)` + `getText()`.
+- `TextWidget`: `new TextWidget(x, y, w, h, Text, textRenderer)`; live updates via `setMessage(Text)`.
+- `ButtonWidget.builder(Text, onPress).dimensions(x, y, w, h).build()`; swap labels with `b.setMessage(Text)`.
+- `Screen.keyPressed` takes `net.minecraft.client.input.KeyInput` (NOT the old `int keyCode / int action / int modifiers`); `input.key()` is the GLFW code. Guard against stealing keys from focused inputs: `!(getFocused() instanceof TextFieldWidget)`.
+- `init()` re-runs on every resize — clear per-tab widget collections at its top, or widgets accumulate and double-fire.
+- 1.21.11 replaced the close hook: **`removed()` replaces `onClose()`** — invoked by `MinecraftClient.setScreen` when the screen is replaced or closed. Clear any static "currently open screen" reference there.
+- S2C receivers can run off the render thread: before touching widgets, bail with `if (MinecraftClient.getInstance().currentScreen != screen) return;`.
+- `shouldPause()` → `return false` keeps the singleplayer world running while a custom GUI is open.
+
+**Commands — two different registration callbacks:**
+- Server (common entrypoint): `CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> ...)` — 3 args, `ServerCommandSource`.
+- Client: `ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> ...)` — **2 args (no `environment`)**, source type `FabricClientCommandSource`.
+- **Brigadier builder factories require both type arguments** (build-verified — javac fails without them): `LiteralArgumentBuilder.<FabricClientCommandSource>literal("vb")`, `RequiredArgumentBuilder.<ServerCommandSource, Integer>argument("blocks", IntegerArgumentType.integer(1, 64))`.
+
+**Custom payloads (C2S + S2C):**
+- Payload = record implementing `CustomPayload` with an `Id` + `PacketCodec`:
+  ```java
+  public record MyPayload(String text) implements CustomPayload {
+      public static final CustomPayload.Id<MyPayload> ID =
+              new CustomPayload.Id<>(Identifier.of("<modid>", "my_payload"));
+      public static final PacketCodec<RegistryByteBuf, MyPayload> CODEC =
+              CustomPayload.codecOf(MyPayload::write, MyPayload::read);
+      public static void write(MyPayload p, RegistryByteBuf buf) { buf.writeString(p.text()); }
+      public static MyPayload read(RegistryByteBuf buf) { return new MyPayload(buf.readString()); }
+      @Override public CustomPayload.Id<? extends CustomPayload> getId() { return ID; }
+  }
+  ```
+- Register types from the **common** entrypoint: `PayloadTypeRegistry.playC2S().register(ID, CODEC)` / `PayloadTypeRegistry.playS2C().register(ID, CODEC)`.
+- Server receiver: `ServerPlayNetworking.registerGlobalReceiver(ID, (payload, context) -> context.server().execute(() -> handle(context.player(), payload)))` — **receivers may run off the server thread; always marshal with `context.server().execute(...)`** before touching world/player state.
+- Client receiver (from `ClientModInitializer`): `ClientPlayNetworking.registerGlobalReceiver(ID, (payload, context) -> ...)`.
+- Send: client → server `ClientPlayNetworking.send(payload)`; server → client `ServerPlayNetworking.send(player, payload)`.
+
+**Server-side player/world access (1.21.11):**
+- Players have no `getServerWorld()`/`getServer()`: use `(ServerWorld) player.getEntityWorld()` and `world.getServer()` (the same cast vanilla `Goal` uses).
+- `player.getRotationVector()` returns a `Vec3d` look vector — round to block units for beam-style targeting.
+- Surface routing: `world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES)` follows terrain *under* tree canopies (`MOTION_BLOCKING` stops at leaves) — build-verified.
+
+**Architecture pattern (survived in-game testing):** a shared per-player build queue driven by `ServerTickEvents.END_SERVER_TICK` — modules return `CompletableFuture<List<BuildEdit>>` (plan off-thread), the queue applies N `BlockPos → BlockState` edits per tick on the server thread and keeps a per-player undo stack. This keeps large generated structures lag-free and reversible. Dedup edits through a last-write-wins `LinkedHashMap<BlockPos, BlockState>` before submitting, so undo restores exact prior state.
 
 ---
 
