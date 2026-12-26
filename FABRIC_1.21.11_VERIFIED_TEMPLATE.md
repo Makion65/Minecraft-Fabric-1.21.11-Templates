@@ -413,6 +413,7 @@ KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding(
 - Server (common entrypoint): `CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> ...)` — 3 args, `ServerCommandSource`.
 - Client: `ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> ...)` — **2 args (no `environment`)**, source type `FabricClientCommandSource`.
 - **Brigadier builder factories require both type arguments** (build-verified — javac fails without them): `LiteralArgumentBuilder.<FabricClientCommandSource>literal("vb")`, `RequiredArgumentBuilder.<ServerCommandSource, Integer>argument("blocks", IntegerArgumentType.integer(1, 64))`.
+- ⚠️ **Never register the same command root on both dispatchers** (in-game verified failure): Fabric parses every slash command against the *client* dispatcher first (`ClientCommandInternals.executeCommand`). If the client tree has the root (e.g. `mycmd gui`) but not the typed subcommand (`mycmd pos1`), the resulting syntax exception is **not** in Fabric's ignore list (`dispatcherUnknownCommand`/`dispatcherParseException`), so Fabric shows the red parse error and **cancels the packet — the command never reaches the server**, breaking every sibling subcommand. Fix: keep the whole tree on the server dispatcher and round-trip client-only actions via an S2C payload (e.g. `/mycmd gui` → `ServerPlayNetworking.send` → client receiver raises a deferred-open flag).
 
 **Custom payloads (C2S + S2C):**
 - Payload = record implementing `CustomPayload` with an `Id` + `PacketCodec`:
