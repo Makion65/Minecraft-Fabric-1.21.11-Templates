@@ -1,6 +1,6 @@
 # Fabric 1.21.11 — Verified Toolchain & API/Mixin Template
 
-> **Status:** Verified against the working `Additional Inventory` mod (compiled with Gradle 9.5.0 + Java 21, tested in Minecraft 1.21.11), plus the `Aetheric Flux` wand-cast animation mod (first-person item animation, item registration, and mixin refmap pitfalls — see §2.4, §3.1, §3.2), plus the `Arcane Leylines – Resonant Flux` spell-projectile mod (custom projectile physics, spawn-grace collision gating, magic XP drops, log-reading methodology — see §3.3, §3.4, §5; tested on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `Currency & Trades` coin mod (creative-tab registration via `FabricItemGroup`, recipe JSON ingredient limits, stale-jar debugging — see §3.2, §3.5, §5; tested in-game on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `VibeBuilder` in-game builder mod (keybind-opened tabbed `Screen`, client+server slash commands, C2S/S2C custom payloads, shared build-queue/undo architecture — see §3.6; tested in-game on Minecraft 1.21.11).
+> **Status:** Verified against the working `Additional Inventory` mod (compiled with Gradle 9.5.0 + Java 21, tested in Minecraft 1.21.11 — including extending generic container screens for chests/barrels/shulker boxes, see §3.7), plus the `Aetheric Flux` wand-cast animation mod (first-person item animation, item registration, and mixin refmap pitfalls — see §2.4, §3.1, §3.2), plus the `Arcane Leylines – Resonant Flux` spell-projectile mod (custom projectile physics, spawn-grace collision gating, magic XP drops, log-reading methodology — see §3.3, §3.4, §5; tested on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `Currency & Trades` coin mod (creative-tab registration via `FabricItemGroup`, recipe JSON ingredient limits, stale-jar debugging — see §3.2, §3.5, §5; tested in-game on Fabric Loader 0.20.1 / Fabric API 0.141.3+1.21.11), plus the `VibeBuilder` in-game builder mod (keybind-opened tabbed `Screen`, client+server slash commands, C2S/S2C custom payloads, shared build-queue/undo architecture — see §3.6; tested in-game on Minecraft 1.21.11).
 > Use this file as the ground-truth starting template for all new Fabric 1.21.11 mods. Do NOT run `javap` or guess older 1.20/1.21.1 signatures.
 > "STRICT RULE: NEVER run javap, jar tf, Expand-Archive, or create probe files. Write all files directly and verify via .\gradlew.bat build (compiler errors first; the genSources last-resort hatch in Section 4 applies)."
 ---
@@ -232,6 +232,7 @@ jar {
 - **Sponge Mixin Annotations:**
   - Stick to standard SpongePowered annotations (`@Mixin`, `@Inject`, `@At`, `@Shadow`, `@Final`, `@Unique`, `CallbackInfo`, `CallbackInfoReturnable`).
   - **Static targets need static handlers:** if the target method is `static` (e.g. `ItemRenderer#renderItem` in 1.21.11), the `@Inject` handler MUST be `static` and MUST declare the target's **full** parameter list plus `CallbackInfo`. A non-static or short-parameter handler fails at runtime even when the build succeeds.
+  - **Constructor targets:** the legacy mixin annotation processor can **reject an explicit JVM constructor descriptor** (`@Inject(method = "<init>(Lnet/minecraft/...;)V")`) at build time. When the target class has a single constructor, use the plain `@Inject(method = "<init>", at = @At("RETURN"))` form — this is the verified-safe pattern (hit while building the §3.7 chest-screen mixins).
 
 ### 3.1 First-Person Held-Item Animation (Verified In-Game)
 
@@ -440,6 +441,68 @@ KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding(
 
 **Architecture pattern (survived in-game testing):** a shared per-player build queue driven by `ServerTickEvents.END_SERVER_TICK` — modules return `CompletableFuture<List<BuildEdit>>` (plan off-thread), the queue applies N `BlockPos → BlockState` edits per tick on the server thread and keeps a per-player undo stack. This keeps large generated structures lag-free and reversible. Dedup edits through a last-write-wins `LinkedHashMap<BlockPos, BlockState>` before submitting, so undo restores exact prior state.
 
+### 3.7 Extending Generic Container Screens — Chests, Barrels, Shulker Boxes (Verified In-Game, Additional Inventory)
+
+Chest-like containers (chests, barrels, shulker boxes, ender chests, hoppers, dispensers, droppers) render through `GenericContainerScreenHandler` + `GenericContainerScreen`, **NOT** `PlayerScreenHandler` + `InventoryScreen`. Mixins on the player screens do not reach them: the generic handler constructor registers only the container slots + the player's 27 main + 9 hotbar, and `GenericContainerScreen` draws a fixed background of `114 + rows * 18` px. Covering `GenericContainerScreenHandler` covers all of the above containers in one mixin.
+
+**Handler side (common mixin)** — append the extra slots at `RETURN` of the 4-arg constructor. The geometry mirrors the inventory screen's extended rows (container slots start at `y=18`; player section at `18 + rows*18 + 13`; hotbar at `+58`):
+
+```java
+@Mixin(GenericContainerScreenHandler.class)
+public abstract class GenericContainerScreenHandlerMixin extends ScreenHandler {
+    protected GenericContainerScreenHandlerMixin(ScreenHandlerType<?> type, int syncId) {
+        super(type, syncId);
+    }
+
+    @Inject(method = "<init>(Lnet/minecraft/screen/ScreenHandlerType;ILnet/minecraft/entity/player/PlayerInventory;Lnet/minecraft/inventory/Inventory;I)V",
+            at = @At("RETURN"))
+    private void modid$addExtraSlots(ScreenHandlerType<?> type, int syncId, PlayerInventory playerInventory,
+            Inventory inventory, int rows, CallbackInfo ci) {
+        int hotbarY = 18 + rows * 18 + 13 + 58;
+        for (int row = 0; row < 2; row++) {
+            for (int col = 0; col < 9; col++) {
+                this.addSlot(new Slot(playerInventory, 43 + row * 9 + col, 8 + col * 18, hotbarY + 24 + row * 18));
+            }
+        }
+    }
+}
+```
+
+**Screen side (client mixin)** — grow `backgroundHeight` and paint the same `inventory.png` extension slices used for the player inventory screen:
+
+```java
+@Mixin(GenericContainerScreen.class)
+public abstract class GenericContainerScreenMixin extends HandledScreen<GenericContainerScreenHandler> {
+    private static final int EXTRA_HEIGHT = 40; // separator 4 + row 18 + row 18 + cap 7, minus 7px vanilla overlap
+
+    protected GenericContainerScreenMixin(GenericContainerScreenHandler handler, PlayerInventory inventory, Text title) {
+        super(handler, inventory, title);
+    }
+
+    // GenericContainerScreen has exactly one constructor — plain "<init>" is the safe form (see §3 constructor rule)
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void modid$extendBackground(GenericContainerScreenHandler handler, PlayerInventory inventory, Text title, CallbackInfo ci) {
+        this.backgroundHeight += EXTRA_HEIGHT;
+    }
+
+    @Inject(method = "drawBackground", at = @At("TAIL"))
+    private void modid$drawExtension(DrawContext context, float deltaTicks, int mouseX, int mouseY, CallbackInfo ci) {
+        int startY = this.y + this.backgroundHeight - EXTRA_HEIGHT - 7;
+        var tex = Identifier.ofVanilla("textures/gui/container/inventory.png");
+        // separator bar + first row (v=79, h=22), second row (v=83, h=18), 7px bottom cap (v=159, h=7)
+        context.drawTexture(RenderPipelines.GUI_TEXTURED, tex, this.x, startY,      0.0F, 79.0F, 176, 22, 256, 256);
+        context.drawTexture(RenderPipelines.GUI_TEXTURED, tex, this.x, startY + 22, 0.0F, 83.0F, 176, 18, 256, 256);
+        context.drawTexture(RenderPipelines.GUI_TEXTURED, tex, this.x, startY + 40, 0.0F, 159.0F, 176, 7, 256, 256);
+    }
+}
+```
+
+**Rules & caveats (all verified):**
+- Growing `backgroundHeight` **automatically extends the click bounds** — `HandledScreen.isClickOutsideBounds` checks against it, so no override is needed (unlike the `InventoryScreen` rule in §3, which pins the height at 166 for third-party button anchoring).
+- **Slot-order side effect:** vanilla `insertItem` scans the slot list from the end, so shift-clicking FROM the container now fills the appended extra rows first. If that is unwanted, or you want main-inventory/hotbar stacks to spill into the extra rows when the container is full, add a cancellable `quickMove` HEAD injection (parameters `(PlayerEntity player, int slotIndex)` + `CallbackInfoReturnable<ItemStack>`): probe whether any container slot fits the stack; if not, `insertItem(stack, firstExtra, lastExtra, false)`, update the source slot (`setStack(EMPTY)` / `markDirty()` + `onTakeItem`), and `cir.setReturnValue(originalStack)`.
+- **Not covered by this recipe:** furnaces / blast furnaces / smokers use `Generic3x3ContainerScreenHandler` + `Generic3x3ContainerScreen` — the same handler+screen mixin pattern applies, but the slot geometry and background slices differ.
+- Register the handler mixin in `<modid>.mixins.json` (common) and the screen mixin in `<modid>.client.mixins.json` (client-only), per §2.6.
+
 ---
 
 ## 4. Signature Verification Workflow & Anti-Loop Rules
@@ -479,12 +542,11 @@ do not enter a probe-and-retry loop.
 - **Debug order for a "silent" server-side bug:** 1) reproduce the exact in-game symptom (what freezes / what doesn't drop), 2) check the log's mod-load section for errors, 3) re-read the suspect method in small windows (~100 lines), 4) find and fix the single root cause — both the "frozen bolt" and the "missing XP orbs" in Arcane Leylines were one bug (early-return during spawn grace skipping movement). Do not add logging scaffolding for deterministic server-side logic unless the bug is timing-dependent.
 ---
 
-Once a stable change or new 1.21.11 fix has been verified in-game by the user, update the 
-master copy at `E:\Vibe_Codes\Minecraft_Mods\FABRIC_1.21.11_VERIFIED_TEMPLATE.md` 
-(without mod-specific code), sync it into this repo, and push:
+Once a stable change or new 1.21.11 fix has been verified in-game by the user, update this file
+(without mod-specific code), mirror the rule changes into `AGENTS.md` AND `.clinerules` (they must stay
+identical to each other), then commit and push:
 
 PowerShell:
-Copy-Item 'E:\Vibe_Codes\Minecraft_Mods\FABRIC_1.21.11_VERIFIED_TEMPLATE.md' 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template\FABRIC_1.21.11_VERIFIED_TEMPLATE.md' -Force
-git -C 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template' add .
-git -C 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template' commit -m "Update template rules"
-git -C 'E:\Vibe_Codes\Minecraft_Mods\Fabric_1.21.11_Template' push
+git -C 'd:\MinecraftMods\Fabric_1.21.11_Template' add .
+git -C 'd:\MinecraftMods\Fabric_1.21.11_Template' commit -m "Update template rules"
+git -C 'd:\MinecraftMods\Fabric_1.21.11_Template' push

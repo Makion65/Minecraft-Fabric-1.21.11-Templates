@@ -34,6 +34,7 @@
 - Split mixins: server/common mixins go in `<modid>.mixins.json` (`"mixins": [...]`); client-only mixins (`Screen`, `InGameHud`, `RenderPipelines`, `ItemRenderer`) go strictly in `<modid>.client.mixins.json` registered with `"environment": "client"` in `fabric.mod.json`, so dedicated servers never crash.
 - **Standard Sponge Mixin only:** `@Mixin`, `@Inject`, `@At`, `@Shadow`, `@Final`, `@Unique`, `CallbackInfo`, `CallbackInfoReturnable`. Avoid MixinExtras annotations unless explicitly requested.
 - **Static targets need static handlers** with the target's full parameter list plus `CallbackInfo` (e.g. `ItemRenderer#renderItem` in 1.21.11).
+- **Constructor targets:** prefer plain `@Inject(method = "<init>", at = @At("RETURN"))` when the class has a single constructor — the legacy mixin annotation processor can reject explicit JVM constructor descriptors at build time.
 
 ## 4. Pinned API Signatures (verify against the pinned MC/Yarn version)
 - **Custom Item Registration (1.21.4+):** build `RegistryKey<Item>` FIRST → `.registryKey(key)` on `Item.Settings` → construct → `Registry.register(Registries.ITEM, key, item)`. The `Item` ctor eagerly resolves the translation key/model id. Every custom item needs `assets/<modid>/items/<item_id>.json` AND `assets/<modid>/models/item/<item_id>.json`. Never call `Registries.ITEM.get(...)` in a static initializer.
@@ -41,6 +42,7 @@
 - **GUI & HUD Rendering (client-only):** `HandledScreen` uses `this.x`/`this.y`; `drawBackground(DrawContext, float deltaTicks, int mouseX, int mouseY)`; safest HUD target is `InGameHud.renderMainHud(DrawContext, RenderTickCounter)` at `@At("TAIL")`; blit via `RenderPipelines.GUI_TEXTURED`. Keep `backgroundHeight = 166` and override `isClickOutsideBounds` when extending InventoryScreen downward.
 - **First-person item animation:** gate on `ItemDisplayContext` params inside a `ItemRenderer#renderItem` mixin; push matrices at `@At("HEAD")`, pop at `@At("TAIL")` (the 1.21.11 hand-draw render queue is deferred). Full recipe: `FABRIC_1.21.11_VERIFIED_TEMPLATE.md` §3.1.
 - **Server particles:** `ServerWorld.spawnParticles(ParticleEffect, double x, double y, double z, int count, double dx, double dy, double dz, double speed)`.
+- **Generic container screens (chests, barrels, shulker boxes, hoppers, dispensers):** use `GenericContainerScreenHandler`/`GenericContainerScreen`, NOT `PlayerScreenHandler`/`InventoryScreen`. Append extra slots at the handler `<init>` RETURN (`x = 8 + col*18`, `y = 18 + rows*18 + 13 + 58 + 24 + row*18`); grow `backgroundHeight` in the screen `<init>` RETURN — click bounds extend automatically (no `isClickOutsideBounds` override). Furnaces use `Generic3x3Container*` (not covered). Full recipe: `FABRIC_1.21.11_VERIFIED_TEMPLATE.md` §3.7.
 
 ## 5. Verify & Finish
 - After writing or changing code, run `.\gradlew.bat build` and report the result. Fix errors and rebuild until it compiles, then stop and summarize.
